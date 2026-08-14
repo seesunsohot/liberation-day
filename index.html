@@ -1,0 +1,352 @@
+<!DOCTYPE html>
+<html lang="ko">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Particle Formation</title>
+    <style>
+      html, body {
+        margin: 0;
+        width: 100%;
+        height: 100%;
+        background: #000;
+        overflow: hidden;
+      }
+
+      canvas {
+        display: block;
+      }
+
+      input[type="range"] {
+        appearance: none;
+        -webkit-appearance: none;
+        width: 400px;
+        height: 8px;
+        background: transparent;
+        outline: none;
+        cursor: pointer;
+      }
+
+      /* 트랙 스타일 */
+      input[type="range"]::-webkit-slider-runnable-track {
+        width: 100%;
+        height: 8px;
+        background: #fffaa4;
+        border-radius: 0px;
+        cursor: pointer;
+      }
+
+      input[type="range"]::-moz-range-track {
+        width: 100%;
+        height: 8px;
+        background: #fffaa4;
+        border-radius: 0px;
+        cursor: pointer;
+        border: none;
+      }
+
+      /* 포인터(thumb) 스타일 - 정사각형 */
+      input[type="range"]::-webkit-slider-thumb {
+        appearance: none;
+        -webkit-appearance: none;
+        width: 20px;
+        height: 20px;
+        background: #fffaa4;
+        border: 2px solid #fff;
+        border-radius: 2px;
+        cursor: pointer;
+        margin-top: -6px;
+      }
+
+      input[type="range"]::-moz-range-thumb {
+        width: 20px;
+        height: 20px;
+        background: #fffaa4;
+        border: 2px solid #fff;
+        border-radius: 2px;
+        cursor: pointer;
+      }
+
+      input[type="range"]::-moz-range-track {
+        background: transparent;
+        border: none;
+      }
+    </style>
+    <script src="https://cdn.jsdelivr.net/npm/p5@1.9.4/lib/p5.min.js"></script>
+  </head>
+  <body>
+    <div style="position: fixed; bottom: 40px; left: 0; right: 0; display: flex; align-items: center; justify-content: center; gap: 20px; z-index: 100;">
+      <img src="img/1945.png" style="width: 60px; height: auto; object-fit: contain;" />
+      <input 
+        type="range" 
+        min="0" 
+        max="100" 
+        value="0" 
+        id="yearSlider" 
+        style="width: 400px; cursor: pointer; height: 8px;"
+      />
+      <img src="img/2026.png" style="width: 60px; height: auto; object-fit: contain;" />
+    </div>
+    <script>
+      let img;
+
+      let particles = [];
+      let targets = [];
+
+      let centerX;
+      let centerY;
+
+      const STEP = 1;
+      const PARTICLE_SIZE = 1.8;
+
+      const SPEED_MIN = 1.4;
+      const SPEED_MAX = 4;
+
+      const START_DISTANCE_MIN = 180;
+      const START_DISTANCE_MAX = 450;
+
+      let imageScale = 1;
+
+      let sliderProgress = 0;
+
+      function preload() {
+        img = loadImage('img/img1.png');
+      }
+
+      function setup() {
+        createCanvas(windowWidth, windowHeight);
+        pixelDensity(1);
+        background(0);
+
+        // 300 -> 600으로 증가
+        img.resize(600, 0);
+        img.loadPixels();
+
+        buildTargets();
+
+        centerX = width / 2;
+        centerY = height / 2;
+
+        // 슬라이더 이벤트 리스너
+        document.getElementById('yearSlider').addEventListener('input', (e) => {
+          sliderProgress = parseFloat(e.target.value) / 100;
+          // 슬라이더 이동 시 particles는 재생성하지 않고, sliderProgress만 업데이트
+          // 이미 생성된 particles들이 부드럽게 모여들도록 함
+        });
+
+        // 초기 형성 (진행도 0) - 한 번만 호출
+        createFormationWithProgress(centerX, centerY);
+      }
+
+      function buildTargets() {
+        targets = [];
+
+        imageScale = min(
+          width * 0.45 / img.width,
+          height * 0.75 / img.height
+        );
+
+        let drawW = img.width * imageScale;
+        let drawH = img.height * imageScale;
+
+        for (let y = 0; y < img.height; y += STEP) {
+          for (let x = 0; x < img.width; x += STEP) {
+            let index = 4 * (x + y * img.width);
+
+            let r = img.pixels[index];
+            let g = img.pixels[index + 1];
+            let b = img.pixels[index + 2];
+            let a = img.pixels[index + 3];
+
+            let brightnessValue = (r + g + b) / 3;
+
+            if (a > 20 && brightnessValue > 80) {
+              let ox = x * imageScale - drawW / 2;
+              let oy = y * imageScale - drawH / 2;
+
+              targets.push({
+                ox: ox,
+                oy: oy
+              });
+            }
+          }
+        }
+
+        console.log('타겟 수:', targets.length);
+      }
+
+      class Particle {
+        constructor(targetX, targetY, startX, startY) {
+          this.x = startX;
+          this.y = startY;
+
+          this.targetX = targetX;
+          this.targetY = targetY;
+
+          this.startX = startX;
+          this.startY = startY;
+
+          let dx = targetX - startX;
+          let dy = targetY - startY;
+          let d = sqrt(dx * dx + dy * dy);
+
+          if (d === 0) d = 1;
+
+          this.dirX = dx / d;
+          this.dirY = dy / d;
+
+          this.speed = random(SPEED_MIN, SPEED_MAX);
+
+          this.alpha = 0;
+          this.arrived = false;
+          
+          this.totalDistance = d;
+          
+          // 부드러운 이동을 위한 변수
+          this.currentProgress = 0;
+          this.targetProgress = 0;
+          
+          // 반딧불이 유영 효과를 위한 오프셋
+          this.wobbleOffset = random(TWO_PI);
+          
+          // 클릭 효과를 위한 변수
+          this.isClicked = false;
+          this.clickedProgress = 0;
+          this.clickRestoreTimer = 0;
+          this.clickRestoreDuration = 30; // 30 프레임에 걸쳐 복귀
+        }
+
+        applyClick(hardness) {
+          this.isClicked = true;
+          // hardness 0 (중심): 원래 progress 유지
+          // hardness 1 (가장자리): 0.5 (중간상태)
+          this.clickedProgress = sliderProgress + (0.5 - sliderProgress) * hardness;
+          this.clickRestoreTimer = 0;
+        }
+
+        updateWithProgress(progress) {
+          this.targetProgress = progress;
+          
+          // 클릭 복구 중이면 진행도를 점진적으로 원래값으로 복귀
+          if (this.isClicked) {
+            this.clickRestoreTimer++;
+            let restoreRatio = this.clickRestoreTimer / this.clickRestoreDuration;
+            
+            if (restoreRatio >= 1) {
+              this.isClicked = false;
+              this.clickedProgress = progress;
+            } else {
+              // 중간상태에서 원래 progress로 부드럽게 복귀
+              this.clickedProgress += (progress - this.clickedProgress) * 0.1;
+            }
+            
+            this.targetProgress = this.clickedProgress;
+          }
+          
+          // 현재 진행도를 목표 진행도로 부드럽게 이동 (lerp)
+          this.currentProgress += (this.targetProgress - this.currentProgress) * 0.08;
+          
+          if (this.currentProgress <= 0) {
+            this.x = this.startX;
+            this.y = this.startY;
+            this.alpha = 0;
+            return;
+          }
+
+          // 진행도에 따라 이동 거리 계산
+          let moveDistance = this.totalDistance * this.currentProgress;
+          
+          this.x = this.startX + this.dirX * moveDistance;
+          this.y = this.startY + this.dirY * moveDistance;
+
+          // 거리에 따른 투명도
+          let distToTarget = sqrt(
+            (this.targetX - this.x) ** 2 + 
+            (this.targetY - this.y) ** 2
+          );
+          
+          this.alpha = map(distToTarget, 400, 0, 20, 255, true);
+
+          // 높은 진행도에서 반딧불이처럼 부드럽게 유영
+          // 하지만 95% 이상(2026 끝)에서는 반딧불이 효과를 끔
+          if (this.currentProgress >= 0.75 && this.currentProgress < 0.95) {
+            let wobbleX = sin(frameCount * 0.015 + this.wobbleOffset) * 4;
+            let wobbleY = cos(frameCount * 0.015 + this.wobbleOffset) * 4;
+            this.x += wobbleX;
+            this.y += wobbleY;
+            this.alpha = 255;
+          } else if (this.currentProgress >= 0.95) {
+            // 2026 끝: 완전히 정지, 반딧불이 효과 없음
+            this.alpha = 255;
+          }
+        }
+
+        show() {
+          noStroke();
+          fill(255, 250, 164, this.alpha);
+
+          // circle 대신 rect
+          rectMode(CENTER);
+          rect(this.x, this.y, PARTICLE_SIZE, PARTICLE_SIZE);
+        }
+      }
+
+      function createFormationWithProgress(cx, cy) {
+        particles = [];
+
+        for (let i = 0; i < targets.length; i++) {
+          let t = targets[i];
+
+          let targetX = cx + t.ox;
+          let targetY = cy + t.oy;
+
+          let angle = random(TWO_PI);
+
+          let startDistance = random(
+            START_DISTANCE_MIN,
+            START_DISTANCE_MAX
+          );
+
+          let startX = targetX + cos(angle) * startDistance;
+          let startY = targetY + sin(angle) * startDistance;
+
+          particles.push(new Particle(targetX, targetY, startX, startY));
+        }
+      }
+
+      function draw() {
+        background(0);
+
+        // 슬라이더 진행도에 따라 모든 입자 업데이트
+        for (let i = 0; i < particles.length; i++) {
+          particles[i].updateWithProgress(sliderProgress);
+          particles[i].show();
+        }
+      }
+
+      function mousePressed() {
+        // 2026 끝 상태(progress >= 0.95)에서만 클릭 효과 적용
+        if (sliderProgress >= 0.95) {
+          for (let i = 0; i < particles.length; i++) {
+            let distToClick = dist(particles[i].x, particles[i].y, mouseX, mouseY);
+            // 100px 이내만 클릭 효과 적용
+            if (distToClick < 180) {
+              // hardness: 0 (중심) ~ 1 (가장자리)
+              let hardness = distToClick / 180;
+              particles[i].applyClick(hardness);
+            }
+          }
+        }
+      }
+
+      function windowResized() {
+        resizeCanvas(windowWidth, windowHeight);
+        background(0);
+        buildTargets();
+        centerX = width / 2;
+        centerY = height / 2;
+        createFormationWithProgress(centerX, centerY);
+      }
+    </script>
+  </body>
+</html>
